@@ -8,6 +8,8 @@
 #include <stdio.h>
 #ifdef __APPLE__
 #include <pthread/qos.h>
+#elif defined(_WIN32)
+#include <windows.h>
 #else
 #include <sys/resource.h>
 #endif
@@ -268,6 +270,10 @@ vkr_ring_thread(void *arg)
        */
       if (ring->prio > 0)
          pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+#elif defined(_WIN32)
+      SetThreadPriority(GetCurrentThread(), ring->prio <= -10 ? THREAD_PRIORITY_HIGHEST
+                                            : ring->prio <= 0 ? THREAD_PRIORITY_ABOVE_NORMAL
+                                                              : THREAD_PRIORITY_NORMAL);
 #else
       if (setpriority(PRIO_PROCESS, 0, ring->prio)) {
 #ifdef DEBUG
@@ -381,7 +387,11 @@ bool
 vkr_ring_stop(struct vkr_ring *ring)
 {
    mtx_lock(&ring->mutex);
+#ifdef _WIN32
+   if (GetThreadId(ring->thread) == GetCurrentThreadId()) {
+#else
    if (thrd_equal(ring->thread, thrd_current())) {
+#endif
       mtx_unlock(&ring->mutex);
       return false;
    }

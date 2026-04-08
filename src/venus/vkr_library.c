@@ -5,7 +5,11 @@
 
 #include "vkr_common.h"
 
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 
 #include "vkr_library.h"
 
@@ -36,6 +40,30 @@ vkr_library_preload_icd(void)
 
 #if defined(ENABLE_VULKAN_DLOAD)
 
+#ifdef _WIN32
+bool
+vkr_library_load(struct vulkan_library *lib)
+{
+   if (lib->handle)
+      return true;
+
+   lib->handle = LoadLibraryA("vulkan-1.dll");
+   if (!lib->handle) {
+      vkr_log("failed to open vulkan-1.dll: error %lu", GetLastError());
+      return false;
+   }
+
+   lib->GetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)(void *)GetProcAddress(
+      lib->handle, "vkGetInstanceProcAddr");
+   if (!lib->GetInstanceProcAddr) {
+      vkr_log("failed to load vkGetInstanceProcAddr: error %lu", GetLastError());
+      vkr_library_unload(lib);
+      return false;
+   }
+
+   return true;
+}
+#else
 bool
 vkr_library_load(struct vulkan_library *lib)
 {
@@ -86,12 +114,17 @@ fail:
    lib->handle = NULL;
    return false;
 }
+#endif
 
 void
 vkr_library_unload(struct vulkan_library *lib)
 {
    if (lib->handle) {
+#ifdef _WIN32
+      FreeLibrary(lib->handle);
+#else
       dlclose(lib->handle);
+#endif
       lib->GetInstanceProcAddr = NULL;
       lib->handle = NULL;
    }

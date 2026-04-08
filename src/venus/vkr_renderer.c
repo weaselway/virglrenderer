@@ -6,7 +6,9 @@
 #include "vkr_common.h"
 
 #include "vn_protocol_renderer_info.h"
+#ifndef _WIN32
 #include "virtgpu_drm.h"
+#endif
 #include "venus_hw.h"
 
 #include "vkr_context.h"
@@ -90,6 +92,7 @@ vkr_renderer_fini(void)
    vkr_state.cbs = NULL;
 }
 
+#ifndef _WIN32 /* the embedder calls vkr_context_* there */
 static struct vkr_context *
 vkr_renderer_lookup_context(uint32_t ctx_id)
 {
@@ -254,3 +257,4 @@ vkr_renderer_destroy_resource(uint32_t ctx_id, uint32_t res_id)
    if (ctx)
       vkr_context_destroy_resource(ctx, res_id);
 }
+#endif

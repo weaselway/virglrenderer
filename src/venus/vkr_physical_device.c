@@ -6,7 +6,9 @@
 #include "vkr_physical_device.h"
 
 #include <fcntl.h>
+#ifndef _WIN32
 #include <sys/mman.h>
+#endif
 #include <unistd.h>
 
 #include "util/anon_file.h"
@@ -16,6 +18,7 @@
 #include "vkr_device.h"
 #include "vkr_instance.h"
 
+#ifndef _WIN32
 static bool vkr_shm_alloc_supported;
 
 static void
@@ -176,6 +179,7 @@ vkr_physical_device_get_gbm_device(void)
 }
 
 #endif /* ENABLE_GBM_ALLOCATION */
+#endif /* _WIN32 */
 
 void
 vkr_physical_device_destroy(struct vkr_context *ctx,
@@ -268,6 +272,16 @@ vkr_physical_device_init_extra_properties(struct vkr_physical_device *physical_d
    vk->GetPhysicalDeviceProperties2(handle, &props2);
 }
 
+#ifdef _WIN32
+static void
+vkr_physical_device_init_memory_properties(struct vkr_physical_device *physical_dev)
+{
+   struct vn_physical_device_proc_table *vk = &physical_dev->proc_table;
+
+   VkPhysicalDevice handle = physical_dev->base.handle.physical_device;
+   vk->GetPhysicalDeviceMemoryProperties(handle, &physical_dev->memory_properties);
+}
+#else
 static void
 vkr_physical_device_init_memory_properties(struct vkr_physical_device *physical_dev)
 {
@@ -420,6 +434,7 @@ vkr_physical_device_init_memory_properties(struct vkr_physical_device *physical_
               physical_dev->udmabuf_dev_fd >= 0, physical_dev->mem_type_spoof);
    }
 }
+#endif
 
 static void
 vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)

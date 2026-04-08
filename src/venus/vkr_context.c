@@ -5,7 +5,9 @@
 
 #include "vkr_context.h"
 
+#ifndef _WIN32
 #include <sys/mman.h>
+#endif
 #include <sys/types.h>
 #include <unistd.h>
 
