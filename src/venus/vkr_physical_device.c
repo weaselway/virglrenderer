@@ -989,6 +989,20 @@ vkr_dispatch_vkGetPhysicalDeviceExternalSemaphoreProperties(
       vkr_physical_device_from_handle(args->physicalDevice);
    struct vn_physical_device_proc_table *vk = &physical_dev->proc_table;
 
+#ifdef _WIN32
+   /* vkr implements sync_fd payloads without the driver, see vkr_queue.c */
+   if (args->pExternalSemaphoreInfo->handleType ==
+       VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT) {
+      VkExternalSemaphoreProperties *props = args->pExternalSemaphoreProperties;
+      props->exportFromImportedHandleTypes =
+         VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
+      props->compatibleHandleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT;
+      props->externalSemaphoreFeatures = VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT |
+                                         VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT;
+      return;
+   }
+#endif
+
    vn_replace_vkGetPhysicalDeviceExternalSemaphoreProperties_args_handle(args);
    vk->GetPhysicalDeviceExternalSemaphoreProperties(args->physicalDevice,
                                                     args->pExternalSemaphoreInfo,
@@ -1003,6 +1017,19 @@ vkr_dispatch_vkGetPhysicalDeviceExternalFenceProperties(
    struct vkr_physical_device *physical_dev =
       vkr_physical_device_from_handle(args->physicalDevice);
    struct vn_physical_device_proc_table *vk = &physical_dev->proc_table;
+
+#ifdef _WIN32
+   /* vkr implements sync_fd payloads without the driver, see vkr_queue.c */
+   if (args->pExternalFenceInfo->handleType ==
+       VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT) {
+      VkExternalFenceProperties *props = args->pExternalFenceProperties;
+      props->exportFromImportedHandleTypes = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT;
+      props->compatibleHandleTypes = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT;
+      props->externalFenceFeatures = VK_EXTERNAL_FENCE_FEATURE_EXPORTABLE_BIT |
+                                     VK_EXTERNAL_FENCE_FEATURE_IMPORTABLE_BIT;
+      return;
+   }
+#endif
 
    vn_replace_vkGetPhysicalDeviceExternalFenceProperties_args_handle(args);
    vk->GetPhysicalDeviceExternalFenceProperties(

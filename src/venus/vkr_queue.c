@@ -11,6 +11,43 @@
 #include "vkr_physical_device.h"
 #include "vkr_queue_gen.h"
 
+#ifdef _WIN32
+static struct vkr_queue *
+vkr_device_get_any_queue(struct vkr_device *dev)
+{
+   if (list_is_empty(&dev->queues))
+      return NULL;
+
+   return LIST_ENTRY(struct vkr_queue, dev->queues.next, base.track_head);
+}
+
+static bool
+vkr_queue_submit_empty(struct vkr_queue *queue,
+                       uint32_t wait_count,
+                       const VkSemaphore *wait_semaphores,
+                       const VkPipelineStageFlags *wait_stages,
+                       uint32_t signal_count,
+                       const VkSemaphore *signal_semaphores)
+{
+   struct vn_device_proc_table *vk = &queue->device->proc_table;
+   const VkSubmitInfo submit_info = {
+      .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+      .waitSemaphoreCount = wait_count,
+      .pWaitSemaphores = wait_semaphores,
+      .pWaitDstStageMask = wait_stages,
+      .signalSemaphoreCount = signal_count,
+      .pSignalSemaphores = signal_semaphores,
+   };
+
+   mtx_lock(&queue->vk_mutex);
+   VkResult result =
+      vk->QueueSubmit(queue->base.handle.queue, 1, &submit_info, VK_NULL_HANDLE);
+   mtx_unlock(&queue->vk_mutex);
+
+   return result == VK_SUCCESS;
+}
+#endif
+
 static struct vkr_queue_sync *
 vkr_device_alloc_queue_sync(struct vkr_device *dev,
                             uint32_t fence_flags,
@@ -474,10 +511,20 @@ vkr_dispatch_vkResetFenceResourceMESA(struct vn_dispatch_context *dispatch,
    struct vkr_context *ctx = dispatch->data;
    struct vkr_device *dev = vkr_device_from_handle(args->device);
    struct vn_device_proc_table *vk = &dev->proc_table;
-   int fd = -1;
 
    vn_replace_vkResetFenceResourceMESA_args_handle(args);
 
+#ifdef _WIN32
+   /* Exporting a sync_fd resets the fence on Linux. A Win32 handle has reference
+    * transference, so exporting one would not.
+    */
+   const VkFence fence = args->fence;
+   VkResult result = vk->ResetFences(dev->base.handle.device, 1, &fence);
+   if (result != VK_SUCCESS) {
+      vkr_context_set_fatal(ctx);
+   }
+#else
+   int fd = -1;
    const VkFenceGetFdInfoKHR info = {
       .sType = VK_STRUCTURE_TYPE_FENCE_GET_FD_INFO_KHR,
       .fence = args->fence,
@@ -491,6 +538,7 @@ vkr_dispatch_vkResetFenceResourceMESA(struct vn_dispatch_context *dispatch,
 
    if (fd >= 0)
       close(fd);
+#endif
 }
 
 static void
@@ -550,11 +598,23 @@ vkr_dispatch_vkWaitSemaphoreResourceMESA(
    TRACE_FUNC();
    struct vkr_context *ctx = dispatch->data;
    struct vkr_device *dev = vkr_device_from_handle(args->device);
-   struct vn_device_proc_table *vk = &dev->proc_table;
-   int fd = -1;
 
    vn_replace_vkWaitSemaphoreResourceMESA_args_handle(args);
 
+#ifdef _WIN32
+   /* Exporting a sync_fd consumes the signal without blocking on Linux, and so does an
+    * empty submit. Waiting for it here would stall the whole context for a GPU frame on
+    * every WSI present.
+    */
+   struct vkr_queue *queue = vkr_device_get_any_queue(dev);
+   const VkSemaphore semaphore = args->semaphore;
+   const VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+   if (!queue || !vkr_queue_submit_empty(queue, 1, &semaphore, &wait_stage, 0, NULL)) {
+      vkr_context_set_fatal(ctx);
+   }
+#else
+   struct vn_device_proc_table *vk = &dev->proc_table;
+   int fd = -1;
    const VkSemaphoreGetFdInfoKHR info = {
       .sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,
       .semaphore = args->semaphore,
@@ -568,6 +628,7 @@ vkr_dispatch_vkWaitSemaphoreResourceMESA(
 
    if (fd >= 0)
       close(fd);
+#endif
 }
 
 static void
@@ -578,7 +639,6 @@ vkr_dispatch_vkImportSemaphoreResourceMESA(
    TRACE_FUNC();
    struct vkr_context *ctx = dispatch->data;
    struct vkr_device *dev = vkr_device_from_handle(args->device);
-   struct vn_device_proc_table *vk = &dev->proc_table;
 
    vn_replace_vkImportSemaphoreResourceMESA_args_handle(args);
 
@@ -587,6 +647,13 @@ vkr_dispatch_vkImportSemaphoreResourceMESA(
    /* resourceId 0 is for importing a signaled payload to sync_fd fence */
    assert(!res_info->resourceId);
 
+#ifdef _WIN32
+   struct vkr_queue *queue = vkr_device_get_any_queue(dev);
+   const VkSemaphore semaphore = res_info->semaphore;
+   if (!queue || !vkr_queue_submit_empty(queue, 0, NULL, NULL, 1, &semaphore))
+      vkr_context_set_fatal(ctx);
+#else
+   struct vn_device_proc_table *vk = &dev->proc_table;
    const VkImportSemaphoreFdInfoKHR import_info = {
       .sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR,
       .semaphore = res_info->semaphore,
@@ -596,6 +663,7 @@ vkr_dispatch_vkImportSemaphoreResourceMESA(
    };
    if (vk->ImportSemaphoreFdKHR(args->device, &import_info) != VK_SUCCESS)
       vkr_context_set_fatal(ctx);
+#endif
 }
 
 static void
