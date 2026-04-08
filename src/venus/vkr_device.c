@@ -13,6 +13,7 @@
 #include "vkr_device_memory.h"
 #include "vkr_physical_device.h"
 #include "vkr_queue.h"
+#include "vkr_win32_shim.h"
 
 static VkResult
 vkr_device_create_queues(struct vkr_context *ctx,
@@ -129,6 +130,14 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
 
    /* append extensions for our own use */
    const char **exts = NULL;
+#ifdef _WIN32
+   exts = vkr_win32_fix_device_create_info(physical_dev,
+                                           (VkDeviceCreateInfo *)args->pCreateInfo);
+   if (!exts) {
+      args->ret = VK_ERROR_OUT_OF_HOST_MEMORY;
+      return;
+   }
+#else
    uint32_t ext_count = args->pCreateInfo->enabledExtensionCount;
    ext_count += physical_dev->EXT_external_memory_host;
    ext_count += physical_dev->KHR_portability_subset;
@@ -176,6 +185,7 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
       ((VkDeviceCreateInfo *)args->pCreateInfo)->ppEnabledExtensionNames = exts;
       ((VkDeviceCreateInfo *)args->pCreateInfo)->enabledExtensionCount = ext_count;
    }
+#endif
 
    struct vkr_device *dev =
       vkr_context_alloc_object(ctx, sizeof(*dev), VK_OBJECT_TYPE_DEVICE, args->pDevice);
@@ -212,10 +222,9 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
             dev->base.handle.device, "vkGetAndroidHardwareBufferPropertiesANDROID");
    }
 
-   free(exts);
-
    args->ret = vkr_device_create_queues(ctx, dev, args->pCreateInfo->queueCreateInfoCount,
                                         args->pCreateInfo->pQueueCreateInfos);
+   free(exts);
    if (args->ret != VK_SUCCESS) {
       struct vn_device_proc_table *vk = &dev->proc_table;
       vk->DestroyDevice(dev->base.handle.device, NULL);

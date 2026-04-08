@@ -17,6 +17,7 @@
 #include "vkr_context.h"
 #include "vkr_device.h"
 #include "vkr_instance.h"
+#include "vkr_win32_shim.h"
 
 #ifndef _WIN32
 static bool vkr_shm_alloc_supported;
@@ -458,6 +459,13 @@ vkr_physical_device_init_extensions(struct vkr_physical_device *physical_dev)
       free(exts);
       return;
    }
+
+#ifdef _WIN32
+   if (!vkr_win32_add_extensions(&exts, &count)) {
+      free(exts);
+      return;
+   }
+#endif
 
    uint32_t advertised_count = 0;
    for (uint32_t i = 0; i < count; i++) {
