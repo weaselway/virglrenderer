@@ -277,6 +277,16 @@ vkr_physical_device_init_extra_properties(struct vkr_physical_device *physical_d
       vkr_log("the driver imports host memory with an alignment of %" PRIu64
               " bytes, but the pool has 4096: allocations will fail",
               (uint64_t)physical_dev->host_ptr_props.minImportedHostPointerAlignment);
+
+   /* FNV-1a over the UUIDs that decide whether opaque handles are compatible */
+   uint64_t hash = 0xcbf29ce484222325;
+   for (int i = 0; i < VK_UUID_SIZE; i++)
+      hash = (hash ^ physical_dev->id_properties.driverUUID[i]) * 0x100000001b3;
+   for (int i = 0; i < VK_UUID_SIZE; i++)
+      hash = (hash ^ physical_dev->id_properties.deviceUUID[i]) * 0x100000001b3;
+   /* Chromium stores both halves as signed 32 bit numbers and crashes on larger ones */
+   physical_dev->private_modifier =
+      (0x70ull << 56 | (hash >> 16) << 8 | 1) & ~(1ull << 31);
 #endif
 }
 
@@ -951,6 +961,56 @@ vkr_fix_external_memory_properties(VkExternalMemoryProperties *props)
    props->exportFromImportedHandleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
    props->compatibleHandleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
 }
+
+static bool
+vkr_is_modifier_list(const VkBaseOutStructure *s)
+{
+   return s->sType == VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT ||
+          s->sType == VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_2_EXT;
+}
+
+/* The private modifier means optimal tiling, LINEAR means linear tiling. */
+static void
+vkr_fill_modifier_list(const struct vkr_physical_device *physical_dev,
+                       VkFormat format,
+                       VkFormatFeatureFlags2 optimal,
+                       VkFormatFeatureFlags2 linear,
+                       VkBaseOutStructure *s)
+{
+   VkDrmFormatModifierProperties2EXT props[2];
+   uint32_t count = 0;
+   /* only color formats with one plane */
+   if (format <= VK_FORMAT_E5B9G9R9_UFLOAT_PACK32) {
+      if (optimal)
+         props[count++] = (VkDrmFormatModifierProperties2EXT){
+            physical_dev->private_modifier, 1, optimal
+         };
+      if (linear)
+         props[count++] =
+            (VkDrmFormatModifierProperties2EXT){ DRM_FORMAT_MOD_LINEAR, 1, linear };
+   }
+
+   if (s->sType == VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_2_EXT) {
+      VkDrmFormatModifierPropertiesList2EXT *list = (void *)s;
+      if (list->pDrmFormatModifierProperties) {
+         count = MIN2(count, list->drmFormatModifierCount);
+         memcpy(list->pDrmFormatModifierProperties, props, count * sizeof(props[0]));
+      }
+      list->drmFormatModifierCount = count;
+   } else {
+      VkDrmFormatModifierPropertiesListEXT *list = (void *)s;
+      if (list->pDrmFormatModifierProperties) {
+         count = MIN2(count, list->drmFormatModifierCount);
+         for (uint32_t i = 0; i < count; i++) {
+            list->pDrmFormatModifierProperties[i] = (VkDrmFormatModifierPropertiesEXT){
+               props[i].drmFormatModifier, 1,
+               (VkFormatFeatureFlags)props[i].drmFormatModifierTilingFeatures
+            };
+         }
+      }
+      list->drmFormatModifierCount = count;
+   }
+}
 #endif
 
 static void
@@ -962,9 +1022,44 @@ vkr_dispatch_vkGetPhysicalDeviceFormatProperties2(
       vkr_physical_device_from_handle(args->physicalDevice);
    struct vn_physical_device_proc_table *vk = &physical_dev->proc_table;
 
+#ifdef _WIN32
+   /* hide the modifier lists from the driver, but keep the order of the chain because
+    * the reply encoder depends on it
+    */
+   struct {
+      VkBaseOutStructure *prev, *list;
+   } removed[2];
+   uint32_t removed_count = 0;
+   VkBaseOutStructure *iter = (VkBaseOutStructure *)args->pFormatProperties;
+   while (iter->pNext) {
+      if (vkr_is_modifier_list(iter->pNext) && removed_count < ARRAY_SIZE(removed)) {
+         removed[removed_count].prev = iter;
+         removed[removed_count++].list = iter->pNext;
+         iter->pNext = iter->pNext->pNext;
+      } else {
+         iter = iter->pNext;
+      }
+   }
+#endif
+
    vn_replace_vkGetPhysicalDeviceFormatProperties2_args_handle(args);
    vk->GetPhysicalDeviceFormatProperties2(args->physicalDevice, args->format,
                                           args->pFormatProperties);
+
+#ifdef _WIN32
+   VkFormatProperties *props = &args->pFormatProperties->formatProperties;
+   VkFormatProperties3 *props3 =
+      vkr_find_struct(args->pFormatProperties->pNext, VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3);
+   while (removed_count--) {
+      VkBaseOutStructure *list = removed[removed_count].list;
+      list->pNext = removed[removed_count].prev->pNext;
+      removed[removed_count].prev->pNext = list;
+      vkr_fill_modifier_list(
+         physical_dev, args->format,
+         props3 ? props3->optimalTilingFeatures : props->optimalTilingFeatures,
+         props3 ? props3->linearTilingFeatures : props->linearTilingFeatures, list);
+   }
+#endif
 }
 
 static void
@@ -976,9 +1071,45 @@ vkr_dispatch_vkGetPhysicalDeviceImageFormatProperties2(
       vkr_physical_device_from_handle(args->physicalDevice);
    struct vn_physical_device_proc_table *vk = &physical_dev->proc_table;
 
+#ifdef _WIN32
+   VkPhysicalDeviceImageFormatInfo2 *info =
+      (VkPhysicalDeviceImageFormatInfo2 *)args->pImageFormatInfo;
+
+   VkBaseInStructure *prev = vkr_find_prev_struct(
+      info, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT);
+   if (prev) {
+      const VkPhysicalDeviceImageDrmFormatModifierInfoEXT *mod = (const void *)prev->pNext;
+      prev->pNext = prev->pNext->pNext;
+      if (info->format > VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 ||
+          (mod->drmFormatModifier != DRM_FORMAT_MOD_LINEAR &&
+           mod->drmFormatModifier != physical_dev->private_modifier)) {
+         args->ret = VK_ERROR_FORMAT_NOT_SUPPORTED;
+         return;
+      }
+      info->tiling = mod->drmFormatModifier == DRM_FORMAT_MOD_LINEAR
+                        ? VK_IMAGE_TILING_LINEAR
+                        : VK_IMAGE_TILING_OPTIMAL;
+   }
+
+   VkPhysicalDeviceExternalImageFormatInfo *ext = vkr_find_struct(
+      info->pNext, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO);
+   if (ext && ext->handleType)
+      ext->handleType = info->tiling == VK_IMAGE_TILING_LINEAR
+                           ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT
+                           : VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+#endif
+
    vn_replace_vkGetPhysicalDeviceImageFormatProperties2_args_handle(args);
    args->ret = vk->GetPhysicalDeviceImageFormatProperties2(
       args->physicalDevice, args->pImageFormatInfo, args->pImageFormatProperties);
+
+#ifdef _WIN32
+   VkExternalImageFormatProperties *ext_props =
+      vkr_find_struct(args->pImageFormatProperties->pNext,
+                      VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES);
+   if (args->ret == VK_SUCCESS && ext && ext->handleType && ext_props)
+      vkr_fix_external_memory_properties(&ext_props->externalMemoryProperties);
+#endif
 }
 
 static void

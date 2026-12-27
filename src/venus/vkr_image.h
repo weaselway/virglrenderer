@@ -8,8 +8,32 @@
 
 #include "vkr_common.h"
 
+struct vkr_physical_device;
+
+/* How an image is shared with other contexts on Windows. */
+enum vkr_image_sharing {
+   VKR_IMAGE_PRIVATE = 0,
+   /* linear tiling, lives in the pool, so the guest can mmap it */
+   VKR_IMAGE_SHARED_LINEAR,
+   /* optimal tiling, shared as OPAQUE_WIN32 */
+   VKR_IMAGE_SHARED_OPTIMAL,
+};
+
+/* What vkr_image_fix_create_info took out of a VkImageCreateInfo. */
+struct vkr_image_shim {
+   enum vkr_image_sharing sharing;
+   /* DRM_FORMAT_MOD_INVALID if the guest did not use modifier tiling */
+   uint64_t modifier;
+   const VkSubresourceLayout *explicit_layout;
+};
+
 struct vkr_image {
    struct vkr_object base;
+
+   /* set on Windows only */
+   enum vkr_image_sharing sharing;
+   uint64_t modifier;
+   uint32_t height;
 };
 VKR_DEFINE_OBJECT_CAST(image, VK_OBJECT_TYPE_IMAGE, VkImage)
 
@@ -29,6 +53,14 @@ struct vkr_sampler_ycbcr_conversion {
 VKR_DEFINE_OBJECT_CAST(sampler_ycbcr_conversion,
                        VK_OBJECT_TYPE_SAMPLER_YCBCR_CONVERSION,
                        VkSamplerYcbcrConversion)
+
+#ifdef _WIN32
+/* Translates modifiers and dma-buf handle types to what the Windows driver knows. */
+bool
+vkr_image_fix_create_info(const struct vkr_physical_device *physical_dev,
+                          const VkImageCreateInfo *create_info,
+                          struct vkr_image_shim *out);
+#endif
 
 void
 vkr_context_init_image_dispatch(struct vkr_context *ctx);

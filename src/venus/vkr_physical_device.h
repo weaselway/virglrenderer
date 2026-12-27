@@ -10,6 +10,11 @@
 
 #include "vn_protocol_renderer_util.h"
 
+#ifdef _WIN32
+/* from drm_fourcc.h, which mingw does not have */
+#define DRM_FORMAT_MOD_LINEAR 0ULL
+#endif
+
 struct vkr_physical_device {
    struct vkr_object base;
 
@@ -42,6 +47,9 @@ struct vkr_physical_device {
    bool use_host_ptr_import;
    void *gbm_device;
    int udmabuf_dev_fd;
+
+   /* DRM format modifier that stands for the optimal tiling of this driver and device */
+   uint64_t private_modifier; /* Windows only */
 
    VkQueueFamilyProperties *queue_family_properties;
    uint32_t queue_family_property_count;
