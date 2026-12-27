@@ -18,6 +18,7 @@
 #include "vn_protocol_renderer_dispatches.h"
 
 #include "vkr_context.h"
+#include "vkr_win32_shim.h"
 
 static inline void *
 get_resource_pointer(const struct vkr_resource *res, size_t offset)
@@ -191,8 +192,42 @@ vkr_ring_now(void)
    return ns_per_sec * now.tv_sec + now.tv_nsec;
 }
 
+#ifdef _WIN32
+/* Commands of one frame follow each other within this time; polling longer only costs CPU. */
+#define VKR_RING_POLL_NS 300000
+
 static void
-vkr_ring_relax(uint32_t *iter)
+vkr_ring_relax(const struct vkr_ring *ring, UNUSED uint32_t *iter)
+{
+   vkr_win32_relax(ring->control.tail, ring->buffer.cur);
+}
+
+static bool
+vkr_ring_is_idle(struct vkr_ring *ring, uint64_t last_submit)
+{
+   const uint64_t now = vkr_ring_now();
+   if (now < last_submit + MIN2(ring->idle_timeout, VKR_RING_POLL_NS))
+      return false;
+
+   /* Mesa sends no second notify within idle_timeout, so until then nobody would wake this
+    * thread. The last notify arrived after Mesa took its time stamp.
+    */
+   mtx_lock(&ring->mutex);
+   ring->pending_notify = false;
+   const bool idle = now >= ring->last_notify + ring->idle_timeout;
+   mtx_unlock(&ring->mutex);
+
+   if (!idle && ring->buffer.cur == vkr_ring_load_tail(ring)) {
+      /* in units of 100ns; Windows makes about 500us of it */
+      const LARGE_INTEGER due = { .QuadPart = -1000 };
+      if (SetWaitableTimer(ring->sleep_timer, &due, 0, NULL, NULL, FALSE))
+         WaitForSingleObject(ring->sleep_timer, INFINITE);
+   }
+   return idle;
+}
+#else
+static void
+vkr_ring_relax(UNUSED const struct vkr_ring *ring, uint32_t *iter)
 {
    /* TODO do better */
    const uint32_t busy_wait_order = 4;
@@ -217,6 +252,17 @@ vkr_ring_relax(uint32_t *iter)
    clock_nanosleep(CLOCK_MONOTONIC, 0, &ts, NULL);
 #endif
 }
+
+static bool
+vkr_ring_is_idle(struct vkr_ring *ring, uint64_t last_submit)
+{
+   if (vkr_ring_now() < last_submit + ring->idle_timeout)
+      return false;
+
+   ring->pending_notify = false;
+   return true;
+}
+#endif
 
 static bool
 vkr_ring_submit_cmd(struct vkr_ring *ring,
@@ -287,13 +333,17 @@ vkr_ring_thread(void *arg)
 #endif
    }
 
+#ifdef _WIN32
+   ring->sleep_timer = CreateWaitableTimerExW(
+      NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+#endif
+
    uint64_t last_submit = vkr_ring_now();
    uint32_t relax_iter = 0;
    int ret = 0;
    while (ring->started) {
       bool wait = false;
-      if (vkr_ring_now() >= last_submit + ring->idle_timeout) {
-         ring->pending_notify = false;
+      if (vkr_ring_is_idle(ring, last_submit)) {
          vkr_ring_set_status_bits(ring, VK_RING_STATUS_IDLE_BIT_MESA);
          wait = ring->buffer.cur == vkr_ring_load_tail(ring);
          if (!wait)
@@ -358,11 +408,15 @@ vkr_ring_thread(void *arg)
             }
          }
 
-         vkr_ring_relax(&relax_iter);
+         vkr_ring_relax(ring, &relax_iter);
       }
    }
 
 out:
+#ifdef _WIN32
+   if (ring->sleep_timer)
+      CloseHandle(ring->sleep_timer);
+#endif
    if (ret < 0) {
       vkr_ring_set_status_bits(ring, VK_RING_STATUS_FATAL_BIT_MESA);
       vkr_context_on_ring_fatal(ctx);
@@ -410,6 +464,9 @@ vkr_ring_notify(struct vkr_ring *ring)
 {
    mtx_lock(&ring->mutex);
    ring->pending_notify = true;
+#ifdef _WIN32
+   ring->last_notify = vkr_ring_now();
+#endif
    cnd_signal(&ring->cond);
    mtx_unlock(&ring->mutex);
 

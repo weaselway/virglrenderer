@@ -101,6 +101,10 @@ struct vkr_ring {
    atomic_bool started;
    atomic_bool pending_notify;
    atomic_bool monitor;
+#ifdef _WIN32
+   uint64_t last_notify; /* protected by mutex */
+   void *sleep_timer;
+#endif
    uint64_t virtqueue_seqno;
 };
 

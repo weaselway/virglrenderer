@@ -28,6 +28,14 @@ const char **
 vkr_win32_fix_device_create_info(const struct vkr_physical_device *physical_dev,
                                  VkDeviceCreateInfo *info);
 
+/*
+ * Give the CPU away until *addr changes from value, for at most 40000 TSC ticks (10 to
+ * 20us). Returns early at times, so callers must loop. Even a high-resolution timer
+ * sleeps about 500us, longer than a whole frame, so this never sleeps on one.
+ */
+void
+vkr_win32_relax(const volatile atomic_uint *addr, uint32_t value);
+
 #endif /* _WIN32 */
 
 #endif /* VKR_WIN32_SHIM_H */
