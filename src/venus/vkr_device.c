@@ -226,6 +226,9 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
    dev->GetMemoryWin32HandleKHR =
       (PFN_vkGetMemoryWin32HandleKHR)vk->GetDeviceProcAddr(dev->base.handle.device,
                                                            "vkGetMemoryWin32HandleKHR");
+   dev->GetMemoryWin32HandlePropertiesKHR =
+      (PFN_vkGetMemoryWin32HandlePropertiesKHR)vk->GetDeviceProcAddr(
+         dev->base.handle.device, "vkGetMemoryWin32HandlePropertiesKHR");
 #endif
 
    args->ret = vkr_device_create_queues(ctx, dev, args->pCreateInfo->queueCreateInfoCount,

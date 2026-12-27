@@ -25,6 +25,7 @@ struct vkr_device {
 
 #ifdef _WIN32
    PFN_vkGetMemoryWin32HandleKHR GetMemoryWin32HandleKHR;
+   PFN_vkGetMemoryWin32HandlePropertiesKHR GetMemoryWin32HandlePropertiesKHR;
 #endif
 
    struct list_head queues;

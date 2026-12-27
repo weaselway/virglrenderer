@@ -26,6 +26,8 @@ vkr_image_fix_create_info(const struct vkr_physical_device *physical_dev,
          for (uint32_t i = 0; i < list->drmFormatModifierCount; i++) {
             const uint64_t modifier = list->pDrmFormatModifiers[i];
             if (modifier == physical_dev->private_modifier ||
+                (modifier == DRM_FORMAT_MOD_WK_SCANOUT &&
+                 out->modifier != physical_dev->private_modifier) ||
                 (modifier == DRM_FORMAT_MOD_LINEAR &&
                  out->modifier == DRM_FORMAT_MOD_INVALID))
                out->modifier = modifier;
@@ -44,10 +46,12 @@ vkr_image_fix_create_info(const struct vkr_physical_device *physical_dev,
       prev->pNext = prev->pNext->pNext;
    }
 
+   const bool scanout = out->modifier == DRM_FORMAT_MOD_WK_SCANOUT;
    if (info->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT) {
       if (out->modifier == DRM_FORMAT_MOD_LINEAR)
          info->tiling = VK_IMAGE_TILING_LINEAR;
-      else if (out->modifier == physical_dev->private_modifier)
+      else if (scanout ? vkr_format_can_scanout(info->format)
+                       : out->modifier == physical_dev->private_modifier)
          info->tiling = VK_IMAGE_TILING_OPTIMAL;
       else
          return false;
@@ -57,9 +61,12 @@ vkr_image_fix_create_info(const struct vkr_physical_device *physical_dev,
       info->pNext, VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO);
    if (ext && ext->handleTypes) {
       const bool linear = info->tiling == VK_IMAGE_TILING_LINEAR;
-      out->sharing = linear ? VKR_IMAGE_SHARED_LINEAR : VKR_IMAGE_SHARED_OPTIMAL;
-      ext->handleTypes = linear ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT
-                                : VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+      out->sharing = linear    ? VKR_IMAGE_SHARED_LINEAR
+                     : scanout ? VKR_IMAGE_SHARED_SCANOUT
+                               : VKR_IMAGE_SHARED_OPTIMAL;
+      ext->handleTypes = linear    ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT
+                         : scanout ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_RESOURCE_BIT
+                                   : VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
    }
 
    return true;
@@ -92,13 +99,16 @@ vkr_dispatch_vkCreateImage(struct vn_dispatch_context *dispatch,
       return;
    }
 
-   const uint32_t height = args->pCreateInfo->extent.height;
+   const VkExtent3D extent = args->pCreateInfo->extent;
+   const VkFormat format = args->pCreateInfo->format;
    struct vkr_image *img = vkr_image_create_and_add(ctx, args);
    if (!img)
       return;
    img->sharing = shim.sharing;
    img->modifier = shim.modifier;
-   img->height = height;
+   img->format = format;
+   img->width = extent.width;
+   img->height = extent.height;
 
    /* Importers pass the layout of the exporter. The driver chooses the layout of linear
     * images on its own, so the only thing to do here is to check that it is the same.
@@ -256,7 +266,8 @@ vkr_dispatch_vkBindImageMemory2(UNUSED struct vn_dispatch_context *dispatch,
 static bool
 vkr_image_has_private_layout(const struct vkr_device *dev, const struct vkr_image *img)
 {
-   return img->modifier == dev->physical_device->private_modifier;
+   return img->modifier == dev->physical_device->private_modifier ||
+          img->modifier == DRM_FORMAT_MOD_WK_SCANOUT;
 }
 
 static void
