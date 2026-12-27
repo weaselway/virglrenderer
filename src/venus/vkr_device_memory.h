@@ -27,6 +27,11 @@ struct vkr_device_memory {
    /* udmabuf backing non-external mappable memory */
    int udmabuf_fd;
 
+#ifdef _WIN32
+   /* pool memory behind this allocation, NULL if the driver allocated it */
+   struct wk_block *block;
+#endif
+
    /* shm imported as host memory when the host cannot export an fd */
    struct vkr_shm *shm;
 

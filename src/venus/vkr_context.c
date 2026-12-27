@@ -5,7 +5,9 @@
 
 #include "vkr_context.h"
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <sys/mman.h>
 #endif
 #include <sys/types.h>
@@ -192,12 +194,18 @@ static inline void
 vkr_context_free_resource(struct hash_entry *entry)
 {
    struct vkr_resource *res = entry->data;
+#ifdef _WIN32
+   wk_block_unref(res->block);
+   if (res->handle)
+      CloseHandle(res->handle);
+#else
    if (res->ahb)
       vkr_ahb_release(res->ahb);
    else if (res->fd_valid)
       close(res->u.fd);
    else if (res->u.data)
       munmap(res->u.data, res->size);
+#endif
    free(res);
 }
 
@@ -225,6 +233,85 @@ vkr_context_remove_resource(struct vkr_context *ctx, uint32_t res_id)
    mtx_unlock(&ctx->resource_mutex);
 }
 
+#ifdef _WIN32
+bool
+vkr_context_import_blob(struct vkr_context *ctx,
+                        uint32_t res_id,
+                        const struct virgl_context_blob *blob,
+                        uint64_t size)
+{
+   if (vkr_context_get_resource(ctx, res_id))
+      return false;
+
+   struct vkr_resource *res = calloc(1, sizeof(*res));
+   if (!res)
+      return false;
+
+   res->res_id = res_id;
+   res->fd_type = blob->type;
+   res->size = size;
+   if (blob->block) {
+      res->block = wk_block_ref(blob->block);
+      res->u.data = blob->block->ptr;
+   } else {
+      res->vulkan_info = blob->vulkan_info;
+      const HANDLE self = GetCurrentProcess();
+      if (!DuplicateHandle(self, blob->handle, self, &res->handle, 0, FALSE,
+                           DUPLICATE_SAME_ACCESS)) {
+         free(res);
+         return false;
+      }
+   }
+
+   if (!vkr_context_add_resource(ctx, res)) {
+      vkr_context_free_resource(&(struct hash_entry){ .data = res });
+      return false;
+   }
+
+   return true;
+}
+
+bool
+vkr_context_create_resource(struct vkr_context *ctx,
+                            uint32_t res_id,
+                            uint64_t blob_id,
+                            uint64_t blob_size,
+                            uint32_t blob_flags,
+                            struct virgl_context_blob *out_blob)
+{
+   struct virgl_context_blob blob;
+
+   if (!blob_id && blob_flags == VIRGL_RENDERER_BLOB_FLAG_USE_MAPPABLE) {
+      /* blob_id == 0 does not refer to an existing VkDeviceMemory, but implies a shm
+       * allocation. It is logically contiguous and it can be exported.
+       */
+      blob = (struct virgl_context_blob){
+         .type = VIRGL_RESOURCE_FD_SHM,
+         .map_info = VIRGL_RENDERER_MAP_CACHE_CACHED,
+         .block = wk_pool_alloc(blob_size),
+      };
+      if (!blob.block) {
+         vkr_log("the pool has no room for a blob of %" PRIu64 " bytes", blob_size);
+         return false;
+      }
+   } else {
+      struct vkr_device_memory *mem = vkr_context_get_object(ctx, blob_id);
+      if (!mem || mem->base.type != VK_OBJECT_TYPE_DEVICE_MEMORY ||
+          !vkr_device_memory_export_blob(mem, blob_size, blob_flags, &blob))
+         return false;
+   }
+
+   if (!vkr_context_import_blob(ctx, res_id, &blob, blob_size)) {
+      wk_block_unref(blob.block);
+      if (blob.handle)
+         CloseHandle(blob.handle);
+      return false;
+   }
+
+   *out_blob = blob;
+   return true;
+}
+#else
 static bool
 vkr_context_import_resource_internal(struct vkr_context *ctx,
                                      uint32_t res_id,
@@ -432,6 +519,7 @@ vkr_context_import_resource(struct vkr_context *ctx,
    return vkr_context_import_resource_internal(ctx, res_id, size, fd_type, fd, NULL,
                                                NULL);
 }
+#endif
 
 void
 vkr_context_destroy_resource(struct vkr_context *ctx, uint32_t res_id)

@@ -10,6 +10,10 @@
 
 #include "vn_protocol_renderer_util.h"
 
+#ifdef _WIN32
+#include <vulkan/vulkan_win32.h>
+#endif
+
 #include "vkr_context.h"
 
 struct vkr_device {
@@ -18,6 +22,10 @@ struct vkr_device {
    struct vkr_physical_device *physical_device;
 
    struct vn_device_proc_table proc_table;
+
+#ifdef _WIN32
+   PFN_vkGetMemoryWin32HandleKHR GetMemoryWin32HandleKHR;
+#endif
 
    struct list_head queues;
 

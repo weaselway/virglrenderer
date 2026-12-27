@@ -34,8 +34,10 @@ static const struct {
    const char *guest;
    const char *host; /* used to implement it */
 } vkr_win32_extensions[] = {
+   { "VK_KHR_external_memory_fd", "VK_KHR_external_memory_win32" },
    { "VK_KHR_external_fence_fd", "VK_KHR_external_fence_win32" },
    { "VK_KHR_external_semaphore_fd", "VK_KHR_external_semaphore_win32" },
+   { "VK_EXT_external_memory_dma_buf", "VK_EXT_external_memory_host" },
 };
 
 static bool

@@ -222,6 +222,12 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
             dev->base.handle.device, "vkGetAndroidHardwareBufferPropertiesANDROID");
    }
 
+#ifdef _WIN32
+   dev->GetMemoryWin32HandleKHR =
+      (PFN_vkGetMemoryWin32HandleKHR)vk->GetDeviceProcAddr(dev->base.handle.device,
+                                                           "vkGetMemoryWin32HandleKHR");
+#endif
+
    args->ret = vkr_device_create_queues(ctx, dev, args->pCreateInfo->queueCreateInfoCount,
                                         args->pCreateInfo->pQueueCreateInfos);
    free(exts);

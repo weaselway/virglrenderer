@@ -54,6 +54,12 @@ struct virgl_context_blob {
    void (*va_release)(void *owner);
 
    struct virgl_resource_vulkan_info vulkan_info;
+
+   /* On Windows one of these instead of u: a reference to memory in the pool
+    * (VIRGL_RESOURCE_FD_SHM), or a Win32 HANDLE (VIRGL_RESOURCE_FD_OPAQUE).
+    */
+   struct wk_block *block;
+   void *handle;
 };
 
 struct virgl_context;

@@ -271,6 +271,13 @@ vkr_physical_device_init_extra_properties(struct vkr_physical_device *physical_d
    }
 
    vk->GetPhysicalDeviceProperties2(handle, &props2);
+
+#ifdef _WIN32
+   if (physical_dev->host_ptr_props.minImportedHostPointerAlignment > 4096)
+      vkr_log("the driver imports host memory with an alignment of %" PRIu64
+              " bytes, but the pool has 4096: allocations will fail",
+              (uint64_t)physical_dev->host_ptr_props.minImportedHostPointerAlignment);
+#endif
 }
 
 #ifdef _WIN32
@@ -932,6 +939,20 @@ vkr_dispatch_vkGetPhysicalDeviceMemoryProperties2(
    args->pMemoryProperties->memoryProperties = physical_dev->memory_properties;
 }
 
+#ifdef _WIN32
+/* The driver was asked about the Win32 or host pointer handle type. Either way the guest
+ * can import and export the memory as dma-buf.
+ */
+static void
+vkr_fix_external_memory_properties(VkExternalMemoryProperties *props)
+{
+   props->externalMemoryFeatures |= VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT |
+                                    VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT;
+   props->exportFromImportedHandleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+   props->compatibleHandleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+}
+#endif
+
 static void
 vkr_dispatch_vkGetPhysicalDeviceFormatProperties2(
    UNUSED struct vn_dispatch_context *dispatch,
@@ -983,9 +1004,19 @@ vkr_dispatch_vkGetPhysicalDeviceExternalBufferProperties(
       vkr_physical_device_from_handle(args->physicalDevice);
    struct vn_physical_device_proc_table *vk = &physical_dev->proc_table;
 
+#ifdef _WIN32
+   ((VkPhysicalDeviceExternalBufferInfo *)args->pExternalBufferInfo)->handleType =
+      VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+#endif
+
    vn_replace_vkGetPhysicalDeviceExternalBufferProperties_args_handle(args);
    vk->GetPhysicalDeviceExternalBufferProperties(
       args->physicalDevice, args->pExternalBufferInfo, args->pExternalBufferProperties);
+
+#ifdef _WIN32
+   vkr_fix_external_memory_properties(
+      &args->pExternalBufferProperties->externalMemoryProperties);
+#endif
 }
 
 static void

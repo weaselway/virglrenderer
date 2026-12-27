@@ -50,6 +50,18 @@ struct vkr_physical_device {
 };
 VKR_DEFINE_OBJECT_CAST(physical_device, VK_OBJECT_TYPE_PHYSICAL_DEVICE, VkPhysicalDevice)
 
+static inline uint32_t
+vkr_physical_device_host_visible_types(const struct vkr_physical_device *physical_dev)
+{
+   uint32_t bits = 0;
+   for (uint32_t i = 0; i < physical_dev->memory_properties.memoryTypeCount; i++) {
+      if (physical_dev->memory_properties.memoryTypes[i].propertyFlags &
+          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
+         bits |= 1u << i;
+   }
+   return bits;
+}
+
 void
 vkr_context_init_physical_device_dispatch(struct vkr_context *ctx);
 

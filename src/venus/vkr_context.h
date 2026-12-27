@@ -14,6 +14,9 @@
 #include "virgl_resource.h"
 
 #include "vkr_cs.h"
+#ifdef _WIN32
+#include "wk_pool.h" /* supplied by the embedder */
+#endif
 
 /*
  * When vkr_context_create_resource or vkr_context_import_resource is called, a
@@ -38,6 +41,15 @@ struct vkr_resource {
 
    /* Non-NULL AHB: fd_type is INVALID, fd_valid is false and data is NULL */
    struct AHardwareBuffer *ahb;
+
+#ifdef _WIN32
+   /* memory in the pool, set when fd_type is shm; u.data points into it */
+   struct wk_block *block;
+
+   /* the Win32 HANDLE of the memory and what it takes to import it, when fd_type is opaque */
+   void *handle;
+   struct virgl_resource_vulkan_info vulkan_info;
+#endif
 
    size_t size;
 };
@@ -148,6 +160,14 @@ vkr_context_create_resource(struct vkr_context *ctx,
                             uint32_t blob_flags,
                             struct virgl_context_blob *out_blob);
 
+#ifdef _WIN32
+/* Takes its own reference to the block or handle of the blob. */
+bool
+vkr_context_import_blob(struct vkr_context *ctx,
+                        uint32_t res_id,
+                        const struct virgl_context_blob *blob,
+                        uint64_t size);
+#else
 bool
 vkr_context_import_resource(struct vkr_context *ctx,
                             uint32_t res_id,
@@ -155,6 +175,7 @@ vkr_context_import_resource(struct vkr_context *ctx,
                             int fd,
                             struct AHardwareBuffer *ahb,
                             uint64_t size);
+#endif
 
 void
 vkr_context_destroy_resource(struct vkr_context *ctx, uint32_t res_id);

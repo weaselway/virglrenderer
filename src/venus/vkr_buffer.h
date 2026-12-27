@@ -10,6 +10,9 @@
 
 struct vkr_buffer {
    struct vkr_object base;
+
+   /* set on Windows only: the memory comes from the pool */
+   bool external;
 };
 VKR_DEFINE_OBJECT_CAST(buffer, VK_OBJECT_TYPE_BUFFER, VkBuffer)
 
