@@ -68,6 +68,10 @@ vkr_queue_fini_markers(struct vkr_queue *queue)
    vk->DestroyBuffer(dev, queue->marker_buffer, NULL);
    vk->FreeMemory(dev, queue->marker_memory, NULL);
    free(queue->markers);
+   /* vkr_queue_destroy gets here again after a failed init */
+   queue->marker_pool = VK_NULL_HANDLE;
+   queue->marker_buffer = VK_NULL_HANDLE;
+   queue->marker_memory = VK_NULL_HANDLE;
    queue->markers = NULL;
 }
 
