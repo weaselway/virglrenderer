@@ -335,5 +335,32 @@
                 "destroy_obj": "accelerationStructure"
             }
         ]
+    },
+    {
+        "filename": "vkr_video_gen.h",
+        "objects": [
+            {
+                "vkr_type": "video_session",
+                "vk_type": "VkVideoSessionKHR",
+                "vk_enum": "VK_OBJECT_TYPE_VIDEO_SESSION_KHR",
+                "generator": "simple-object",
+                "create_cmd": "vkCreateVideoSessionKHR",
+                "create_info": "pCreateInfo",
+                "create_obj": "pVideoSession",
+                "destroy_cmd": "vkDestroyVideoSessionKHR",
+                "destroy_obj": "videoSession"
+            },
+            {
+                "vkr_type": "video_session_parameters",
+                "vk_type": "VkVideoSessionParametersKHR",
+                "vk_enum": "VK_OBJECT_TYPE_VIDEO_SESSION_PARAMETERS_KHR",
+                "generator": "simple-object",
+                "create_cmd": "vkCreateVideoSessionParametersKHR",
+                "create_info": "pCreateInfo",
+                "create_obj": "pVideoSessionParameters",
+                "destroy_cmd": "vkDestroyVideoSessionParametersKHR",
+                "destroy_obj": "videoSessionParameters"
+            }
+        ]
     }
 ]

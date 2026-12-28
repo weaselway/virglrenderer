@@ -142,6 +142,10 @@ static const struct vn_info_extension_table vkr_extension_table = {
    .KHR_shader_subgroup_uniform_control_flow = true,
    .KHR_shader_untyped_pointers = true,
    .KHR_unified_image_layouts = true,
+   .KHR_video_decode_h264 = true,
+   .KHR_video_decode_h265 = true,
+   .KHR_video_decode_queue = true,
+   .KHR_video_queue = true,
    .KHR_workgroup_memory_explicit_layout = true,
    /* EXT extensions */
    .EXT_attachment_feedback_loop_dynamic_state = true,

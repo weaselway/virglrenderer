@@ -341,6 +341,13 @@ vkr_device_object_destroy(struct vkr_context *ctx,
          vk->DestroyAccelerationStructureKHR(device, obj->handle.acceleration_structure,
                                              NULL);
          break;
+      case VK_OBJECT_TYPE_VIDEO_SESSION_KHR:
+         vk->DestroyVideoSessionKHR(device, obj->handle.video_session, NULL);
+         break;
+      case VK_OBJECT_TYPE_VIDEO_SESSION_PARAMETERS_KHR:
+         vk->DestroyVideoSessionParametersKHR(
+            device, obj->handle.video_session_parameters, NULL);
+         break;
       default:
          vkr_log("Unhandled vkr_object(%p) with VkObjectType(%u)", obj,
                  (uint32_t)obj->type);

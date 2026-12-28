@@ -1316,6 +1316,35 @@ vkr_dispatch_vkCmdSetPrimitiveRestartIndexEXT(
    VKR_CMD_CALL(CmdSetPrimitiveRestartIndexEXT, args, args->primitiveRestartIndex);
 }
 
+static void
+vkr_dispatch_vkCmdBeginVideoCodingKHR(UNUSED struct vn_dispatch_context *dispatch,
+                                      struct vn_command_vkCmdBeginVideoCodingKHR *args)
+{
+   VKR_CMD_CALL(CmdBeginVideoCodingKHR, args, args->pBeginInfo);
+}
+
+static void
+vkr_dispatch_vkCmdEndVideoCodingKHR(UNUSED struct vn_dispatch_context *dispatch,
+                                    struct vn_command_vkCmdEndVideoCodingKHR *args)
+{
+   VKR_CMD_CALL(CmdEndVideoCodingKHR, args, args->pEndCodingInfo);
+}
+
+static void
+vkr_dispatch_vkCmdControlVideoCodingKHR(
+   UNUSED struct vn_dispatch_context *dispatch,
+   struct vn_command_vkCmdControlVideoCodingKHR *args)
+{
+   VKR_CMD_CALL(CmdControlVideoCodingKHR, args, args->pCodingControlInfo);
+}
+
+static void
+vkr_dispatch_vkCmdDecodeVideoKHR(UNUSED struct vn_dispatch_context *dispatch,
+                                 struct vn_command_vkCmdDecodeVideoKHR *args)
+{
+   VKR_CMD_CALL(CmdDecodeVideoKHR, args, args->pDecodeInfo);
+}
+
 void
 vkr_context_init_command_pool_dispatch(struct vkr_context *ctx)
 {
@@ -1583,4 +1612,13 @@ vkr_context_init_command_buffer_dispatch(struct vkr_context *ctx)
    /* VK_EXT_primitive_restart_index */
    dispatch->dispatch_vkCmdSetPrimitiveRestartIndexEXT =
       vkr_dispatch_vkCmdSetPrimitiveRestartIndexEXT;
+
+   /* VK_KHR_video_queue */
+   dispatch->dispatch_vkCmdBeginVideoCodingKHR = vkr_dispatch_vkCmdBeginVideoCodingKHR;
+   dispatch->dispatch_vkCmdEndVideoCodingKHR = vkr_dispatch_vkCmdEndVideoCodingKHR;
+   dispatch->dispatch_vkCmdControlVideoCodingKHR =
+      vkr_dispatch_vkCmdControlVideoCodingKHR;
+
+   /* VK_KHR_video_decode_queue */
+   dispatch->dispatch_vkCmdDecodeVideoKHR = vkr_dispatch_vkCmdDecodeVideoKHR;
 }

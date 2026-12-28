@@ -1,0 +1,141 @@
+/*
+ * SPDX-License-Identifier: MIT
+ */
+
+#include "vkr_video.h"
+
+#include "vn_protocol_renderer_device.h"
+
+#include "vkr_physical_device.h"
+#include "vkr_video_gen.h"
+
+static void
+vkr_dispatch_vkGetPhysicalDeviceVideoCapabilitiesKHR(
+   UNUSED struct vn_dispatch_context *dispatch,
+   struct vn_command_vkGetPhysicalDeviceVideoCapabilitiesKHR *args)
+{
+   struct vkr_physical_device *physical_dev =
+      vkr_physical_device_from_handle(args->physicalDevice);
+   struct vn_physical_device_proc_table *vk = &physical_dev->proc_table;
+
+   vn_replace_vkGetPhysicalDeviceVideoCapabilitiesKHR_args_handle(args);
+   args->ret = vk->GetPhysicalDeviceVideoCapabilitiesKHR(
+      args->physicalDevice, args->pVideoProfile, args->pCapabilities);
+}
+
+static void
+vkr_dispatch_vkGetPhysicalDeviceVideoFormatPropertiesKHR(
+   UNUSED struct vn_dispatch_context *dispatch,
+   struct vn_command_vkGetPhysicalDeviceVideoFormatPropertiesKHR *args)
+{
+   struct vkr_physical_device *physical_dev =
+      vkr_physical_device_from_handle(args->physicalDevice);
+   struct vn_physical_device_proc_table *vk = &physical_dev->proc_table;
+
+   vn_replace_vkGetPhysicalDeviceVideoFormatPropertiesKHR_args_handle(args);
+   args->ret = vk->GetPhysicalDeviceVideoFormatPropertiesKHR(
+      args->physicalDevice, args->pVideoFormatInfo, args->pVideoFormatPropertyCount,
+      args->pVideoFormatProperties);
+}
+
+static void
+vkr_dispatch_vkCreateVideoSessionKHR(struct vn_dispatch_context *dispatch,
+                                     struct vn_command_vkCreateVideoSessionKHR *args)
+{
+   vkr_video_session_create_and_add(dispatch->data, args);
+}
+
+static void
+vkr_dispatch_vkDestroyVideoSessionKHR(struct vn_dispatch_context *dispatch,
+                                      struct vn_command_vkDestroyVideoSessionKHR *args)
+{
+   vkr_video_session_destroy_and_remove(dispatch->data, args);
+}
+
+static void
+vkr_dispatch_vkGetVideoSessionMemoryRequirementsKHR(
+   UNUSED struct vn_dispatch_context *dispatch,
+   struct vn_command_vkGetVideoSessionMemoryRequirementsKHR *args)
+{
+   struct vkr_device *dev = vkr_device_from_handle(args->device);
+   struct vn_device_proc_table *vk = &dev->proc_table;
+
+   vn_replace_vkGetVideoSessionMemoryRequirementsKHR_args_handle(args);
+   args->ret = vk->GetVideoSessionMemoryRequirementsKHR(
+      args->device, args->videoSession, args->pMemoryRequirementsCount,
+      args->pMemoryRequirements);
+   if (args->ret < 0 || !args->pMemoryRequirements)
+      return;
+
+   for (uint32_t i = 0; i < *args->pMemoryRequirementsCount; i++) {
+      vkr_physical_device_mem_type_spoof(
+         dev->physical_device,
+         &args->pMemoryRequirements[i].memoryRequirements.memoryTypeBits);
+   }
+}
+
+static void
+vkr_dispatch_vkBindVideoSessionMemoryKHR(
+   UNUSED struct vn_dispatch_context *dispatch,
+   struct vn_command_vkBindVideoSessionMemoryKHR *args)
+{
+   struct vkr_device *dev = vkr_device_from_handle(args->device);
+   struct vn_device_proc_table *vk = &dev->proc_table;
+
+   vn_replace_vkBindVideoSessionMemoryKHR_args_handle(args);
+   args->ret = vk->BindVideoSessionMemoryKHR(args->device, args->videoSession,
+                                             args->bindSessionMemoryInfoCount,
+                                             args->pBindSessionMemoryInfos);
+}
+
+static void
+vkr_dispatch_vkCreateVideoSessionParametersKHR(
+   struct vn_dispatch_context *dispatch,
+   struct vn_command_vkCreateVideoSessionParametersKHR *args)
+{
+   vkr_video_session_parameters_create_and_add(dispatch->data, args);
+}
+
+static void
+vkr_dispatch_vkUpdateVideoSessionParametersKHR(
+   UNUSED struct vn_dispatch_context *dispatch,
+   struct vn_command_vkUpdateVideoSessionParametersKHR *args)
+{
+   struct vkr_device *dev = vkr_device_from_handle(args->device);
+   struct vn_device_proc_table *vk = &dev->proc_table;
+
+   vn_replace_vkUpdateVideoSessionParametersKHR_args_handle(args);
+   args->ret = vk->UpdateVideoSessionParametersKHR(
+      args->device, args->videoSessionParameters, args->pUpdateInfo);
+}
+
+static void
+vkr_dispatch_vkDestroyVideoSessionParametersKHR(
+   struct vn_dispatch_context *dispatch,
+   struct vn_command_vkDestroyVideoSessionParametersKHR *args)
+{
+   vkr_video_session_parameters_destroy_and_remove(dispatch->data, args);
+}
+
+void
+vkr_context_init_video_dispatch(struct vkr_context *ctx)
+{
+   struct vn_dispatch_context *dispatch = &ctx->dispatch;
+
+   dispatch->dispatch_vkGetPhysicalDeviceVideoCapabilitiesKHR =
+      vkr_dispatch_vkGetPhysicalDeviceVideoCapabilitiesKHR;
+   dispatch->dispatch_vkGetPhysicalDeviceVideoFormatPropertiesKHR =
+      vkr_dispatch_vkGetPhysicalDeviceVideoFormatPropertiesKHR;
+   dispatch->dispatch_vkCreateVideoSessionKHR = vkr_dispatch_vkCreateVideoSessionKHR;
+   dispatch->dispatch_vkDestroyVideoSessionKHR = vkr_dispatch_vkDestroyVideoSessionKHR;
+   dispatch->dispatch_vkGetVideoSessionMemoryRequirementsKHR =
+      vkr_dispatch_vkGetVideoSessionMemoryRequirementsKHR;
+   dispatch->dispatch_vkBindVideoSessionMemoryKHR =
+      vkr_dispatch_vkBindVideoSessionMemoryKHR;
+   dispatch->dispatch_vkCreateVideoSessionParametersKHR =
+      vkr_dispatch_vkCreateVideoSessionParametersKHR;
+   dispatch->dispatch_vkUpdateVideoSessionParametersKHR =
+      vkr_dispatch_vkUpdateVideoSessionParametersKHR;
+   dispatch->dispatch_vkDestroyVideoSessionParametersKHR =
+      vkr_dispatch_vkDestroyVideoSessionParametersKHR;
+}

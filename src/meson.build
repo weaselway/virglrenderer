@@ -93,6 +93,7 @@ venus_sources = [
    'venus/vkr_renderer.c',
    'venus/vkr_ring.c',
    'venus/vkr_transport.c',
+   'venus/vkr_video.c',
 ]
 
 venus_android_sources = [
@@ -112,6 +113,7 @@ venus_codegen = custom_target(
       'vkr_query_pool_gen.h',
       'vkr_queue_gen.h',
       'vkr_render_pass_gen.h',
+      'vkr_video_gen.h',
    ],
    command : [prog_python, '@INPUT0@', '-o', '@OUTDIR@', '@INPUT1@'],
 )
