@@ -6,7 +6,9 @@
 #include "vkr_physical_device.h"
 
 #include <fcntl.h>
-#ifndef _WIN32
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <sys/mman.h>
 #endif
 #include <unistd.h>
@@ -291,32 +293,85 @@ vkr_physical_device_init_extra_properties(struct vkr_physical_device *physical_d
 }
 
 #ifdef _WIN32
+/* Returns the memory types that the driver can import the pool as. */
+static uint32_t
+vkr_physical_device_query_pool_types(struct vkr_physical_device *physical_dev)
+{
+   struct vn_physical_device_proc_table *vk = &physical_dev->proc_table;
+   const char *ext = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
+   const float priority = 1.0f;
+   const VkDeviceQueueCreateInfo queue_info = {
+      .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+      .queueCount = 1,
+      .pQueuePriorities = &priority,
+   };
+   const VkDeviceCreateInfo create_info = {
+      .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+      .queueCreateInfoCount = 1,
+      .pQueueCreateInfos = &queue_info,
+      .enabledExtensionCount = 1,
+      .ppEnabledExtensionNames = &ext,
+   };
+   VkMemoryHostPointerPropertiesEXT props = {
+      .sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT,
+   };
+   VkDevice dev;
+   VkResult result = vk->CreateDevice(physical_dev->base.handle.physical_device,
+                                      &create_info, NULL, &dev);
+   if (result == VK_SUCCESS) {
+      PFN_vkGetMemoryHostPointerPropertiesEXT get_props =
+         (PFN_vkGetMemoryHostPointerPropertiesEXT)vk->GetDeviceProcAddr(
+            dev, "vkGetMemoryHostPointerPropertiesEXT");
+      PFN_vkDestroyDevice destroy =
+         (PFN_vkDestroyDevice)vk->GetDeviceProcAddr(dev, "vkDestroyDevice");
+      struct wk_block *block = wk_pool_alloc(65536);
+      result = block ? get_props(dev, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
+                                 block->ptr, &props)
+                     : VK_ERROR_OUT_OF_HOST_MEMORY;
+      destroy(dev, NULL);
+      wk_block_unref(block);
+   }
+   if (result != VK_SUCCESS || !props.memoryTypeBits)
+      vkr_log("cannot find out which memory types can import the pool (%d)", result);
+   return result == VK_SUCCESS ? props.memoryTypeBits : 0;
+}
+
+/* HOST_VISIBLE memory is imported from the pool (see vkr_device_memory_win32.c). A GPU with
+ * its own memory cannot import the pool as such, so the guest must not see those types as
+ * HOST_VISIBLE.
+ */
 static void
 vkr_physical_device_init_memory_properties(struct vkr_physical_device *physical_dev)
 {
    struct vn_physical_device_proc_table *vk = &physical_dev->proc_table;
-
-   VkPhysicalDevice handle = physical_dev->base.handle.physical_device;
    VkPhysicalDeviceMemoryProperties *props = &physical_dev->memory_properties;
-   vk->GetPhysicalDeviceMemoryProperties(handle, props);
+   vk->GetPhysicalDeviceMemoryProperties(physical_dev->base.handle.physical_device, props);
 
-   /* HOST_VISIBLE memory is imported from the pool (see vkr_device_memory_win32.c), which is
-    * system memory. If the GPU has types for system memory that are not DEVICE_LOCAL, its
-    * DEVICE_LOCAL types are in its own memory and cannot import the pool. So the guest
-    * must not see those as HOST_VISIBLE.
-    */
-   const VkMemoryPropertyFlags host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                      VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
-                                      VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
-   bool system_types = false;
-   for (uint32_t i = 0; i < props->memoryTypeCount; i++) {
-      const VkMemoryPropertyFlags flags = props->memoryTypes[i].propertyFlags;
-      system_types |= (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) &&
-                      !(flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+   /* asked once per GPU: every program in the guest gets here, and it takes a device */
+   static SRWLOCK lock = SRWLOCK_INIT;
+   static struct {
+      uint8_t uuid[VK_UUID_SIZE];
+      uint32_t types;
+   } cache[8];
+   const uint8_t *uuid = physical_dev->properties.pipelineCacheUUID;
+   uint32_t types = 0;
+   AcquireSRWLockExclusive(&lock);
+   for (uint32_t i = 0; i < ARRAY_SIZE(cache) && !types; i++) {
+      if (!cache[i].types) {
+         memcpy(cache[i].uuid, uuid, VK_UUID_SIZE);
+         types = cache[i].types = vkr_physical_device_query_pool_types(physical_dev);
+         break;
+      }
+      if (!memcmp(cache[i].uuid, uuid, VK_UUID_SIZE))
+         types = cache[i].types;
    }
-   for (uint32_t i = 0; system_types && i < props->memoryTypeCount; i++) {
-      if (props->memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
-         props->memoryTypes[i].propertyFlags &= ~host;
+   ReleaseSRWLockExclusive(&lock);
+
+   for (uint32_t i = 0; types && i < props->memoryTypeCount; i++) {
+      if (!(types & 1u << i))
+         props->memoryTypes[i].propertyFlags &=
+            ~(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+              VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
    }
 }
 #else
