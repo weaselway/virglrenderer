@@ -108,8 +108,14 @@ vkr_win32_fix_device_create_info(const struct vkr_physical_device *physical_dev,
 
    uint32_t ext_count = 0;
    for (uint32_t i = 0; i < info->enabledExtensionCount; i++) {
-      if (!vkr_win32_is_translated(info->ppEnabledExtensionNames[i]))
-         exts[ext_count++] = info->ppEnabledExtensionNames[i];
+      const char *name = info->ppEnabledExtensionNames[i];
+      /* Mesa does not remove the extensions for presenting, which it implements itself, if
+       * the program did not enable VK_KHR_swapchain as well. ANGLE does that.
+       */
+      if (!vkr_win32_is_translated(name) &&
+          vkr_win32_find_extension(physical_dev->extensions, physical_dev->extension_count,
+                                   name))
+         exts[ext_count++] = name;
    }
    for (uint32_t i = 0; i < ARRAY_SIZE(vkr_win32_extensions); i++) {
       const char *host = vkr_win32_extensions[i].host;
