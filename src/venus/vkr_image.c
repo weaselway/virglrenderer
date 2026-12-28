@@ -267,10 +267,19 @@ vkr_dispatch_vkBindImageMemory2(UNUSED struct vn_dispatch_context *dispatch,
  * guest needs a plausible pitch because dma-buf protocols carry one.
  */
 static bool
-vkr_image_has_private_layout(const struct vkr_device *dev, const struct vkr_image *img)
+vkr_modifier_has_private_layout(const struct vkr_device *dev, uint64_t modifier)
 {
-   return img->modifier == dev->physical_device->private_modifier ||
-          img->modifier == DRM_FORMAT_MOD_WK_SCANOUT;
+   return modifier == dev->physical_device->private_modifier ||
+          modifier == DRM_FORMAT_MOD_WK_SCANOUT;
+}
+
+static VkSubresourceLayout
+vkr_private_layout(VkDeviceSize size, uint32_t height)
+{
+   return (VkSubresourceLayout){
+      .size = size,
+      .rowPitch = (size / height) & ~(VkDeviceSize)15,
+   };
 }
 
 static void
@@ -281,10 +290,7 @@ vkr_image_get_private_layout(struct vkr_device *dev,
    VkMemoryRequirements reqs;
    dev->proc_table.GetImageMemoryRequirements(dev->base.handle.device,
                                               img->base.handle.image, &reqs);
-   *out = (VkSubresourceLayout){
-      .size = reqs.size,
-      .rowPitch = (reqs.size / img->height) & ~(VkDeviceSize)15,
-   };
+   *out = vkr_private_layout(reqs.size, img->height);
 }
 #endif
 
@@ -299,7 +305,7 @@ vkr_dispatch_vkGetImageSubresourceLayout(
 #ifdef _WIN32
    struct vkr_image *img = vkr_image_from_handle(args->image);
    VkImageSubresource sub = *args->pSubresource;
-   if (vkr_image_has_private_layout(dev, img)) {
+   if (vkr_modifier_has_private_layout(dev, img->modifier)) {
       vkr_image_get_private_layout(dev, img, args->pLayout);
       return;
    }
@@ -324,7 +330,7 @@ vkr_dispatch_vkGetImageSubresourceLayout2(
 #ifdef _WIN32
    struct vkr_image *img = vkr_image_from_handle(args->image);
    VkImageSubresource2 sub = *args->pSubresource;
-   if (vkr_image_has_private_layout(dev, img)) {
+   if (vkr_modifier_has_private_layout(dev, img->modifier)) {
       vkr_image_get_private_layout(dev, img, &args->pLayout->subresourceLayout);
       return;
    }
@@ -345,6 +351,27 @@ vkr_dispatch_vkGetDeviceImageSubresourceLayout(
 {
    struct vkr_device *dev = vkr_device_from_handle(args->device);
    struct vn_device_proc_table *vk = &dev->proc_table;
+
+#ifdef _WIN32
+   VkDeviceImageSubresourceInfo *info = (VkDeviceImageSubresourceInfo *)args->pInfo;
+   VkImageSubresource2 sub = *info->pSubresource;
+   struct vkr_image_shim shim;
+   vkr_image_fix_create_info(dev->physical_device, info->pCreateInfo, &shim);
+   if (vkr_modifier_has_private_layout(dev, shim.modifier)) {
+      const VkDeviceImageMemoryRequirements reqs_info = {
+         .sType = VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS,
+         .pCreateInfo = info->pCreateInfo,
+      };
+      VkMemoryRequirements2 reqs = { .sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2 };
+      vk->GetDeviceImageMemoryRequirements(dev->base.handle.device, &reqs_info, &reqs);
+      args->pLayout->subresourceLayout = vkr_private_layout(
+         reqs.memoryRequirements.size, info->pCreateInfo->extent.height);
+      return;
+   }
+   if (shim.modifier == DRM_FORMAT_MOD_LINEAR)
+      sub.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+   info->pSubresource = &sub;
+#endif
 
    vn_replace_vkGetDeviceImageSubresourceLayout_args_handle(args);
    vk->GetDeviceImageSubresourceLayout(args->device, args->pInfo, args->pLayout);
@@ -442,6 +469,10 @@ vkr_dispatch_vkGetDeviceImageSparseMemoryRequirements(
    struct vkr_device *dev = vkr_device_from_handle(args->device);
    struct vn_device_proc_table *vk = &dev->proc_table;
 
+#ifdef _WIN32
+   struct vkr_image_shim shim;
+   vkr_image_fix_create_info(dev->physical_device, args->pInfo->pCreateInfo, &shim);
+#endif
    vn_replace_vkGetDeviceImageSparseMemoryRequirements_args_handle(args);
    vk->GetDeviceImageSparseMemoryRequirements(args->device, args->pInfo,
                                               args->pSparseMemoryRequirementCount,
