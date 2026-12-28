@@ -22,7 +22,8 @@ vkr_win32_add_extensions(VkExtensionProperties **exts, uint32_t *count);
 
 /*
  * Replace the extensions from vkr_win32_add_extensions by those of the driver, and request
- * all queue families. Returns memory that info points into, to be freed after use, or NULL.
+ * all queue families, the guest's first. Returns memory that info points into, to be freed
+ * after use, or NULL.
  */
 const char **
 vkr_win32_fix_device_create_info(const struct vkr_physical_device *physical_dev,

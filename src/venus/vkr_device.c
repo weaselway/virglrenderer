@@ -133,6 +133,9 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
          return;
    }
 
+   /* the guest only knows the queues it has asked for */
+   const uint32_t queue_info_count = args->pCreateInfo->queueCreateInfoCount;
+
    /* append extensions for our own use */
    const char **exts = NULL;
 #ifdef _WIN32
@@ -236,7 +239,7 @@ vkr_dispatch_vkCreateDevice(struct vn_dispatch_context *dispatch,
          dev->base.handle.device, "vkGetMemoryWin32HandlePropertiesKHR");
 #endif
 
-   args->ret = vkr_device_create_queues(ctx, dev, args->pCreateInfo->queueCreateInfoCount,
+   args->ret = vkr_device_create_queues(ctx, dev, queue_info_count,
                                         args->pCreateInfo->pQueueCreateInfos);
    free(exts);
    if (args->ret != VK_SUCCESS) {
