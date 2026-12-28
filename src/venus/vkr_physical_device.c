@@ -1158,6 +1158,7 @@ vkr_dispatch_vkGetPhysicalDeviceImageFormatProperties2(
       scanout = mod->drmFormatModifier == DRM_FORMAT_MOD_WK_SCANOUT;
       if (info->format > VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 ||
           (scanout ? !vkr_format_can_scanout(info->format) ||
+                        info->type != VK_IMAGE_TYPE_2D ||
                         (info->usage & VK_IMAGE_USAGE_STORAGE_BIT)
                    : mod->drmFormatModifier != DRM_FORMAT_MOD_LINEAR &&
                         mod->drmFormatModifier != physical_dev->private_modifier)) {
@@ -1188,6 +1189,13 @@ vkr_dispatch_vkGetPhysicalDeviceImageFormatProperties2(
                       VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES);
    if (args->ret == VK_SUCCESS && ext && ext->handleType && ext_props)
       vkr_fix_external_memory_properties(&ext_props->externalMemoryProperties);
+   if (args->ret == VK_SUCCESS && scanout) {
+      /* wk_texture_create makes only such textures */
+      VkImageFormatProperties *props = &args->pImageFormatProperties->imageFormatProperties;
+      props->maxMipLevels = 1;
+      props->maxArrayLayers = 1;
+      props->sampleCounts = VK_SAMPLE_COUNT_1_BIT;
+   }
 #endif
 }
 

@@ -50,7 +50,10 @@ vkr_image_fix_create_info(const struct vkr_physical_device *physical_dev,
    if (info->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT) {
       if (out->modifier == DRM_FORMAT_MOD_LINEAR)
          info->tiling = VK_IMAGE_TILING_LINEAR;
-      else if (scanout ? vkr_format_can_scanout(info->format)
+      else if (scanout ? vkr_format_can_scanout(info->format) &&
+                            info->imageType == VK_IMAGE_TYPE_2D && info->mipLevels == 1 &&
+                            info->arrayLayers == 1 &&
+                            info->samples == VK_SAMPLE_COUNT_1_BIT
                        : out->modifier == physical_dev->private_modifier)
          info->tiling = VK_IMAGE_TILING_OPTIMAL;
       else
