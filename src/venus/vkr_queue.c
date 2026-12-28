@@ -165,6 +165,15 @@ vkr_queue_get_marker(struct vkr_queue *queue)
    return marker;
 }
 
+/* Other structs than this one may not allow another command buffer. */
+static bool
+vkr_submit_can_have_marker(const VkSubmitInfo *submit)
+{
+   const VkBaseInStructure *next = submit->pNext;
+   return !next || (next->sType == VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO &&
+                    !next->pNext);
+}
+
 /* An empty submit needs no marker of its own if it only waits for binary semaphores that
  * earlier submits to the same queue signal.
  */
@@ -595,8 +604,8 @@ vkr_dispatch_vkQueueSubmit(UNUSED struct vn_dispatch_context *dispatch,
       args->submitCount ? (VkSubmitInfo *)&args->pSubmits[args->submitCount - 1] : NULL;
    struct vkr_queue_marker *marker = NULL;
    VkCommandBuffer cmds[8];
-   if (last && !last->pNext && !args->fence && last->commandBufferCount &&
-       last->commandBufferCount < ARRAY_SIZE(cmds))
+   if (last && !args->fence && last->commandBufferCount &&
+       last->commandBufferCount < ARRAY_SIZE(cmds) && vkr_submit_can_have_marker(last))
       marker = vkr_queue_get_marker(queue);
    if (marker) {
       memcpy(cmds, last->pCommandBuffers, last->commandBufferCount * sizeof(*cmds));
@@ -657,8 +666,25 @@ vkr_dispatch_vkQueueSubmit2(UNUSED struct vn_dispatch_context *dispatch,
 
    vn_replace_vkQueueSubmit2_args_handle(args);
 
-   args->ret =
-      vk->QueueSubmit2(args->queue, args->submitCount, args->pSubmits, args->fence);
+   VkSubmitInfo2 *last =
+      args->submitCount ? (VkSubmitInfo2 *)&args->pSubmits[args->submitCount - 1] : NULL;
+   struct vkr_queue_marker *marker = NULL;
+   VkCommandBufferSubmitInfo cmds[8];
+   if (last && !last->pNext && !last->flags && !args->fence &&
+       last->commandBufferInfoCount && last->commandBufferInfoCount < ARRAY_SIZE(cmds))
+      marker = vkr_queue_get_marker(queue);
+   if (marker) {
+      memcpy(cmds, last->pCommandBufferInfos, last->commandBufferInfoCount * sizeof(*cmds));
+      cmds[last->commandBufferInfoCount++] = (VkCommandBufferSubmitInfo){
+         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
+         .commandBuffer = marker->cmd,
+      };
+      last->pCommandBufferInfos = cmds;
+   }
+   args->ret = vk->QueueSubmit2(args->queue, args->submitCount, args->pSubmits,
+                                marker ? marker->fence : args->fence);
+   if (marker && args->ret == VK_SUCCESS)
+      queue->last_marker = marker;
    mtx_unlock(&queue->vk_mutex);
 }
 
