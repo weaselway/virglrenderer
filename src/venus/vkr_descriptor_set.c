@@ -6,6 +6,7 @@
 #include "vkr_descriptor_set.h"
 
 #include "vkr_descriptor_set_gen.h"
+#include "vkr_physical_device.h"
 
 static void
 vkr_dispatch_vkGetDescriptorSetLayoutSupport(
@@ -24,6 +25,19 @@ vkr_dispatch_vkCreateDescriptorSetLayout(
    struct vn_dispatch_context *dispatch,
    struct vn_command_vkCreateDescriptorSetLayout *args)
 {
+#ifdef _WIN32
+   /* Intel's Windows driver keeps the pNext pointer of push descriptor layouts and reads it
+    * again in vkCreatePipelineLayout, when it is freed (seen with 32.0.101.8991). Only
+    * binding flags can be there, and the driver works without them.
+    */
+   const struct vkr_device *dev = vkr_device_from_handle(args->device);
+   VkDescriptorSetLayoutCreateInfo *info =
+      (VkDescriptorSetLayoutCreateInfo *)args->pCreateInfo;
+   if (dev->physical_device->properties.vendorID == 0x8086 &&
+       (info->flags & VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT))
+      info->pNext = NULL;
+#endif
+
    vkr_descriptor_set_layout_create_and_add(dispatch->data, args);
 }
 
