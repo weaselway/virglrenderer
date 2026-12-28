@@ -178,7 +178,7 @@ vkr_submit_can_have_marker(const VkSubmitInfo *submit)
  * earlier submits to the same queue signal.
  */
 static void
-vkr_queue_track_wait(struct vkr_queue *queue, VkSemaphore handle)
+vkr_queue_track_wait(struct vkr_queue *queue, VkSemaphore handle, uint64_t value)
 {
    struct vkr_semaphore *sem = vkr_semaphore_from_handle(handle);
    if (!sem)
@@ -186,6 +186,51 @@ vkr_queue_track_wait(struct vkr_queue *queue, VkSemaphore handle)
    if (sem->signal_queue != queue)
       queue->last_marker = NULL;
    sem->signal_queue = NULL;
+
+   if (sem->timeline) {
+      unsigned long long old = atomic_load(&sem->max_wait);
+      while (old < value && !atomic_compare_exchange_weak(&sem->max_wait, &old, value))
+         ;
+   }
+}
+
+/* A killed guest leaves submits that wait for a value it would have signaled. Without it
+ * vkDeviceWaitIdle never returns.
+ */
+void
+vkr_device_release_timeline_waits(struct vkr_device *dev)
+{
+   struct vn_device_proc_table *vk = &dev->proc_table;
+   VkDevice device = dev->base.handle.device;
+   const uint64_t timeout = 1000000000; /* for work that ends on its own */
+   bool waited = false;
+
+   list_for_each_entry (struct vkr_object, obj, &dev->objects, track_head) {
+      if (obj->type != VK_OBJECT_TYPE_SEMAPHORE)
+         continue;
+      struct vkr_semaphore *sem = (struct vkr_semaphore *)obj;
+      const uint64_t value = atomic_load(&sem->max_wait);
+      if (!value)
+         continue;
+
+      const VkSemaphoreWaitInfo wait_info = {
+         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
+         .semaphoreCount = 1,
+         .pSemaphores = &sem->base.handle.semaphore,
+         .pValues = &value,
+      };
+      if (vk->WaitSemaphores(device, &wait_info, waited ? 0 : timeout) != VK_TIMEOUT)
+         continue;
+      waited = true;
+
+      const VkSemaphoreSignalInfo signal_info = {
+         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO,
+         .semaphore = sem->base.handle.semaphore,
+         .value = value,
+      };
+      const VkResult result = vk->SignalSemaphore(device, &signal_info);
+      vkr_log("released a wait for a timeline semaphore (%d)", result);
+   }
 }
 
 static void
@@ -590,10 +635,15 @@ vkr_dispatch_vkQueueSubmit(UNUSED struct vn_dispatch_context *dispatch,
    mtx_lock(&queue->vk_mutex);
    for (uint32_t i = 0; i < args->submitCount; i++) {
       const VkSubmitInfo *submit = &args->pSubmits[i];
+      const VkTimelineSemaphoreSubmitInfo *timeline = vkr_find_struct(
+         submit->pNext, VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO);
       if (submit->commandBufferCount)
          queue->last_marker = NULL;
       for (uint32_t j = 0; j < submit->waitSemaphoreCount; j++)
-         vkr_queue_track_wait(queue, submit->pWaitSemaphores[j]);
+         vkr_queue_track_wait(queue, submit->pWaitSemaphores[j],
+                              timeline && j < timeline->waitSemaphoreValueCount
+                                 ? timeline->pWaitSemaphoreValues[j]
+                                 : 0);
       for (uint32_t j = 0; j < submit->signalSemaphoreCount; j++)
          vkr_queue_track_signal(queue, submit->pSignalSemaphores[j]);
    }
@@ -659,7 +709,8 @@ vkr_dispatch_vkQueueSubmit2(UNUSED struct vn_dispatch_context *dispatch,
       if (submit->commandBufferInfoCount)
          queue->last_marker = NULL;
       for (uint32_t j = 0; j < submit->waitSemaphoreInfoCount; j++)
-         vkr_queue_track_wait(queue, submit->pWaitSemaphoreInfos[j].semaphore);
+         vkr_queue_track_wait(queue, submit->pWaitSemaphoreInfos[j].semaphore,
+                              submit->pWaitSemaphoreInfos[j].value);
       for (uint32_t j = 0; j < submit->signalSemaphoreInfoCount; j++)
          vkr_queue_track_signal(queue, submit->pSignalSemaphoreInfos[j].semaphore);
    }

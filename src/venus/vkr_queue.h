@@ -81,6 +81,7 @@ struct vkr_semaphore {
    struct vkr_object base;
    bool timeline;
    struct vkr_queue *signal_queue; /* last submit that signals a binary semaphore */
+   atomic_ullong max_wait;         /* highest value that a submit waits for */
 };
 VKR_DEFINE_OBJECT_CAST(semaphore, VK_OBJECT_TYPE_SEMAPHORE, VkSemaphore)
 
@@ -114,6 +115,9 @@ vkr_queue_init_markers(struct vkr_queue *queue);
 
 void
 vkr_queue_destroy(struct vkr_context *ctx, struct vkr_queue *queue);
+
+void
+vkr_device_release_timeline_waits(struct vkr_device *dev);
 
 bool
 vkr_queue_sync_submit(struct vkr_queue *queue,

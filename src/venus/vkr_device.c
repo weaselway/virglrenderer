@@ -380,6 +380,7 @@ vkr_device_destroy(struct vkr_context *ctx, struct vkr_device *dev, bool destroy
 
    /* only wait if on workder thread to prepare for vk obj cleanup */
    if (ctx->on_worker_thread) {
+      vkr_device_release_timeline_waits(dev);
       VkResult result = vk->DeviceWaitIdle(device);
       if (result != VK_SUCCESS)
          vkr_log("vkDeviceWaitIdle(%p) failed(%d)", dev, (int32_t)result);
