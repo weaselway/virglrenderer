@@ -33,9 +33,44 @@ vkr_dispatch_vkGetPhysicalDeviceVideoFormatPropertiesKHR(
    struct vn_physical_device_proc_table *vk = &physical_dev->proc_table;
 
    vn_replace_vkGetPhysicalDeviceVideoFormatPropertiesKHR_args_handle(args);
+
+   VkVideoFormatPropertiesKHR *props = args->pVideoFormatProperties;
+   const uint32_t count = props ? *args->pVideoFormatPropertyCount : 0;
+   for (uint32_t i = 0; i < count; i++) {
+      props[i].componentMapping = (VkComponentMapping){ 0 };
+      props[i].imageCreateFlags = VK_IMAGE_CREATE_FLAG_BITS_MAX_ENUM;
+   }
+
    args->ret = vk->GetPhysicalDeviceVideoFormatPropertiesKHR(
       args->physicalDevice, args->pVideoFormatInfo, args->pVideoFormatPropertyCount,
-      args->pVideoFormatProperties);
+      props);
+
+   for (uint32_t i = 0; i < count; i++) {
+      if (props[i].imageCreateFlags != VK_IMAGE_CREATE_FLAG_BITS_MAX_ENUM)
+         continue;
+      props[i].imageCreateFlags = 0;
+      if (args->ret < 0 || i >= *args->pVideoFormatPropertyCount)
+         continue;
+
+      /* Intel's Windows driver does not fill in imageCreateFlags and
+       * componentMapping. Ask for the flags that views of a single plane need.
+       */
+      const VkPhysicalDeviceImageFormatInfo2 info = {
+         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
+         .pNext = args->pVideoFormatInfo->pNext,
+         .format = props[i].format,
+         .type = props[i].imageType,
+         .tiling = props[i].imageTiling,
+         .usage = props[i].imageUsageFlags,
+         .flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT,
+      };
+      VkImageFormatProperties2 image_props = {
+         .sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2,
+      };
+      if (vk->GetPhysicalDeviceImageFormatProperties2(args->physicalDevice, &info,
+                                                      &image_props) == VK_SUCCESS)
+         props[i].imageCreateFlags = info.flags;
+   }
 }
 
 static void
