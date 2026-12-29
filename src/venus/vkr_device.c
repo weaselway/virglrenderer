@@ -343,7 +343,7 @@ vkr_device_object_destroy(struct vkr_context *ctx,
                                              NULL);
          break;
       case VK_OBJECT_TYPE_VIDEO_SESSION_KHR:
-         vk->DestroyVideoSessionKHR(device, obj->handle.video_session, NULL);
+         /* destroyed below with its last reference */
          break;
       case VK_OBJECT_TYPE_VIDEO_SESSION_PARAMETERS_KHR:
          vk->DestroyVideoSessionParametersKHR(
@@ -359,9 +359,17 @@ vkr_device_object_destroy(struct vkr_context *ctx,
 
    /* always cleanup vkr allocs */
    switch (obj->type) {
-   case VK_OBJECT_TYPE_VIDEO_SESSION_PARAMETERS_KHR:
-      vkr_video_params_data_release(((struct vkr_video_session_parameters *)obj)->data);
+   case VK_OBJECT_TYPE_VIDEO_SESSION_KHR:
+      vkr_video_session_unref(dev, ((struct vkr_video_session *)obj)->ref,
+                              ctx->on_worker_thread);
       break;
+   case VK_OBJECT_TYPE_VIDEO_SESSION_PARAMETERS_KHR: {
+      struct vkr_video_session_parameters *params =
+         (struct vkr_video_session_parameters *)obj;
+      vkr_video_params_data_release(params->data);
+      vkr_video_session_unref(dev, params->session, ctx->on_worker_thread);
+      break;
+   }
    case VK_OBJECT_TYPE_DEVICE_MEMORY:
       vkr_device_memory_release((struct vkr_device_memory *)obj);
       break;

@@ -74,18 +74,52 @@ vkr_dispatch_vkGetPhysicalDeviceVideoFormatPropertiesKHR(
    }
 }
 
+void
+vkr_video_session_unref(struct vkr_device *dev,
+                        struct vkr_video_session_ref *ref,
+                        bool destroy_vk)
+{
+   if (!p_atomic_dec_zero(&ref->refs))
+      return;
+
+   if (destroy_vk)
+      dev->proc_table.DestroyVideoSessionKHR(dev->base.handle.device, ref->handle, NULL);
+   free(ref);
+}
+
 static void
 vkr_dispatch_vkCreateVideoSessionKHR(struct vn_dispatch_context *dispatch,
                                      struct vn_command_vkCreateVideoSessionKHR *args)
 {
-   vkr_video_session_create_and_add(dispatch->data, args);
+   struct vkr_video_session_ref *ref = malloc(sizeof(*ref));
+   if (!ref) {
+      args->ret = VK_ERROR_OUT_OF_HOST_MEMORY;
+      return;
+   }
+
+   struct vkr_video_session *session =
+      vkr_video_session_create_and_add(dispatch->data, args);
+   if (!session) {
+      free(ref);
+      return;
+   }
+
+   ref->refs = 1;
+   ref->handle = session->base.handle.video_session;
+   session->ref = ref;
 }
 
 static void
 vkr_dispatch_vkDestroyVideoSessionKHR(struct vn_dispatch_context *dispatch,
                                       struct vn_command_vkDestroyVideoSessionKHR *args)
 {
-   vkr_video_session_destroy_and_remove(dispatch->data, args);
+   struct vkr_device *dev = vkr_device_from_handle(args->device);
+   struct vkr_video_session *session = vkr_video_session_from_handle(args->videoSession);
+   if (!session)
+      return;
+
+   vkr_video_session_unref(dev, session->ref, true);
+   vkr_device_remove_object(dispatch->data, dev, &session->base);
 }
 
 static void
@@ -258,12 +292,16 @@ vkr_dispatch_vkCreateVideoSessionParametersKHR(
       return;
    }
 
+   struct vkr_video_session_ref *session =
+      vkr_video_session_from_handle(args->pCreateInfo->videoSession)->ref;
    struct vkr_video_session_parameters *params =
       vkr_video_session_parameters_create_and_add(dispatch->data, args);
    if (!params) {
       vkr_video_params_data_release(data);
       return;
    }
+   p_atomic_inc(&session->refs);
+   params->session = session;
    params->data = data;
 }
 
@@ -301,12 +339,17 @@ vkr_dispatch_vkDestroyVideoSessionParametersKHR(
    struct vn_dispatch_context *dispatch,
    struct vn_command_vkDestroyVideoSessionParametersKHR *args)
 {
+   struct vkr_device *dev = vkr_device_from_handle(args->device);
    struct vkr_video_session_parameters *params =
       vkr_video_session_parameters_from_handle(args->videoSessionParameters);
-   struct vkr_video_params_data *data = params ? params->data : NULL;
+   if (!params)
+      return;
+   struct vkr_video_session_ref *session = params->session;
+   struct vkr_video_params_data *data = params->data;
 
    vkr_video_session_parameters_destroy_and_remove(dispatch->data, args);
    vkr_video_params_data_release(data);
+   vkr_video_session_unref(dev, session, true);
 }
 
 void
