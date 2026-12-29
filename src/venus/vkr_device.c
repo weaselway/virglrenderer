@@ -13,6 +13,7 @@
 #include "vkr_device_memory.h"
 #include "vkr_physical_device.h"
 #include "vkr_queue.h"
+#include "vkr_video.h"
 #include "vkr_win32_shim.h"
 
 static VkResult
@@ -358,6 +359,9 @@ vkr_device_object_destroy(struct vkr_context *ctx,
 
    /* always cleanup vkr allocs */
    switch (obj->type) {
+   case VK_OBJECT_TYPE_VIDEO_SESSION_PARAMETERS_KHR:
+      vkr_video_params_data_release(((struct vkr_video_session_parameters *)obj)->data);
+      break;
    case VK_OBJECT_TYPE_DEVICE_MEMORY:
       vkr_device_memory_release((struct vkr_device_memory *)obj);
       break;
